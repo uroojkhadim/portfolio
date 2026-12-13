@@ -1,18 +1,20 @@
 // Auth middleware — verifies JWT Bearer token
 import jwt from 'jsonwebtoken'
 import { logApiError } from '../services/apiLogger.js'
-
-const MIN_JWT_SECRET_LENGTH = 32
+import { getJwtConfigurationIssues } from '../services/authConfig.js'
 
 export function isAuthConfigured() {
-  return typeof process.env.JWT_SECRET === 'string'
-    && process.env.JWT_SECRET.length >= MIN_JWT_SECRET_LENGTH
+  return getJwtConfigurationIssues().length === 0
 }
 
 export function requireAuth(req, res, next) {
-  if (!isAuthConfigured()) {
-    const error = 'Admin authentication is not configured.'
-    const correlationId = logApiError(req, { category: 'AUTH_CONFIGURATION', message: error })
+  const configIssues = getJwtConfigurationIssues()
+  if (configIssues.length > 0) {
+    const error = 'Admin authentication is temporarily unavailable due to server configuration.'
+    const correlationId = logApiError(req, {
+      category: 'AUTH_CONFIGURATION',
+      message: configIssues.join('; '),
+    })
     res.setHeader('X-Request-ID', correlationId)
     return res.status(503).json({ error, correlationId })
   }
@@ -35,8 +37,9 @@ export function requireAuth(req, res, next) {
 }
 
 export function signToken(payload) {
-  if (!isAuthConfigured()) {
-    throw new Error('Admin authentication is not configured.')
+  const configIssues = getJwtConfigurationIssues()
+  if (configIssues.length > 0) {
+    throw new Error(`Admin authentication is not configured: ${configIssues.join('; ')}`)
   }
   return jwt.sign({ ...payload, role: 'admin' }, process.env.JWT_SECRET, { expiresIn: '24h' })
 }

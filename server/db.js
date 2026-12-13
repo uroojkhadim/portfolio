@@ -12,6 +12,7 @@ import path from 'path'
 import { fileURLToPath } from 'url'
 import fs from 'fs'
 import { patchFreelanceTables } from './db/freelance-tables.js'
+import { isValidAdminEmail, isValidBcryptHash } from './services/authConfig.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -357,13 +358,32 @@ ensureColumn('contact_messages', 'notification_error', 'TEXT')
 
 function seedDatabase() {
   const adminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase()
-  const existingAdmin = adminEmail
+  const validAdminEmail = adminEmail && isValidAdminEmail(adminEmail)
+  if (adminEmail && !validAdminEmail) {
+    console.error(JSON.stringify({
+      level: 'error',
+      category: 'AUTH_CONFIGURATION',
+      message: 'ADMIN_EMAIL is not a valid email address; admin account was not seeded.',
+      timestamp: new Date().toISOString(),
+    }))
+  }
+  const existingAdmin = validAdminEmail
     ? db.prepare('SELECT id FROM admin_users WHERE email = ?').get(adminEmail)
     : null
-  if (adminEmail && !existingAdmin) {
+  if (validAdminEmail && !existingAdmin) {
     const configuredHash = process.env.ADMIN_PASSWORD_HASH
     const password = process.env.ADMIN_DEFAULT_PASSWORD
-    const hash = configuredHash || (password ? bcrypt.hashSync(password, 12) : null)
+    const hash = isValidBcryptHash(configuredHash)
+      ? configuredHash
+      : (password ? bcrypt.hashSync(password, 12) : null)
+    if (configuredHash && !isValidBcryptHash(configuredHash)) {
+      console.error(JSON.stringify({
+        level: 'error',
+        category: 'AUTH_CONFIGURATION',
+        message: 'ADMIN_PASSWORD_HASH is not a valid bcrypt hash.',
+        timestamp: new Date().toISOString(),
+      }))
+    }
     if (hash) {
       db.prepare('INSERT INTO admin_users (email, password_hash, name) VALUES (?, ?, ?)').run(
         adminEmail, hash, 'Urooj Khadim'
