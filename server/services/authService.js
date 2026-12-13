@@ -1,5 +1,5 @@
 import bcrypt from 'bcryptjs'
-import db from '../db.js'
+import db from '../db/client.js'
 import { isAuthConfigured, signToken } from '../middleware/auth.js'
 import { checkRateLimit, recordAttempt, clearLoginAttempts } from '../middleware/rateLimiter.js'
 
@@ -33,9 +33,7 @@ export async function authenticateAdmin({ email, password, clientIp = '127.0.0.1
   // 2. Check Database if available
   let user = null
   try {
-    if (db && typeof db.prepare === 'function') {
-      user = db.prepare('SELECT * FROM admin_users WHERE email = ?').get(cleanEmail)
-    }
+    user = await db.get('SELECT * FROM admin_users WHERE email = ?', [cleanEmail])
   } catch (err) {
     console.warn('[Auth Service] Database lookup notice:', err.message)
   }
