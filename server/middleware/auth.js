@@ -1,5 +1,6 @@
 // Auth middleware — verifies JWT Bearer token
 import jwt from 'jsonwebtoken'
+import { logApiError } from '../services/apiLogger.js'
 
 const MIN_JWT_SECRET_LENGTH = 32
 
@@ -10,7 +11,10 @@ export function isAuthConfigured() {
 
 export function requireAuth(req, res, next) {
   if (!isAuthConfigured()) {
-    return res.status(503).json({ error: 'Admin authentication is not configured.' })
+    const error = 'Admin authentication is not configured.'
+    const correlationId = logApiError(req, { category: 'AUTH_CONFIGURATION', message: error })
+    res.setHeader('X-Request-ID', correlationId)
+    return res.status(503).json({ error, correlationId })
   }
 
   const authHeader = req.headers['authorization']

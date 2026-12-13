@@ -1,4 +1,5 @@
 import { authenticateAdmin } from '../../server/services/authService.js'
+import { logApiError } from '../../server/services/apiLogger.js'
 
 export default async function handler(req, res) {
   // CORS headers
@@ -33,15 +34,22 @@ export default async function handler(req, res) {
       email,
       password,
       clientIp: String(clientIp).split(',')[0].trim(),
+      request: req,
     })
 
     if (result.status !== 200) {
-      return res.status(result.status).json({ error: result.error })
+      return res.status(result.status).json({
+        error: result.error,
+        ...(result.correlationId ? { correlationId: result.correlationId } : {}),
+      })
     }
 
     return res.status(200).json(result.data)
   } catch (error) {
-    console.error('[API /api/admin/login] Internal Error:', error)
-    return res.status(500).json({ error: 'Internal server error during login.' })
+    const correlationId = logApiError(req, {
+      category: 'AUTH_INTERNAL_ERROR',
+      message: 'Admin login failed due to an internal error.',
+    })
+    return res.status(500).json({ error: 'Internal server error during login.', correlationId })
   }
 }

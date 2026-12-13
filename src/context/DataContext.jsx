@@ -1,9 +1,9 @@
 /**
  * DataContext — loads every public portfolio section from the CMS API.
  *
- * The static files remain a read-only fallback for the public site only (so a
- * cold start or a network hiccup never blanks the portfolio). The admin panel
- * always reads the database directly and never falls back to static content.
+ * Static files remain defaults for successfully loaded but empty CMS sections.
+ * Failed API requests are surfaced to visitors instead of being treated as
+ * successful static content. The admin panel always reads the database directly.
  */
 import { createContext, useContext, useEffect, useState, useCallback } from 'react'
 
@@ -21,13 +21,23 @@ const DataContext = createContext(null)
 const safeJsonFetch = async (url) => {
   try {
     const res = await fetch(url, { headers: { Accept: 'application/json' } })
-    if (!res.ok) return null
+    if (!res.ok) {
+      throw new Error(`${url} returned HTTP ${res.status}.`)
+    }
     const contentType = res.headers.get('content-type') || ''
-    if (!contentType.includes('application/json')) return null
+    if (!contentType.includes('application/json')) {
+      throw new Error(`${url} returned a non-JSON response.`)
+    }
     const text = await res.text()
     return JSON.parse(text)
-  } catch {
-    return null
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      throw new Error(`${url} returned invalid JSON.`)
+    }
+    if (error instanceof TypeError) {
+      throw new Error(`${url} could not be reached.`)
+    }
+    throw error
   }
 }
 
@@ -46,12 +56,15 @@ const initialData = {
   chatbotConfig: null,
   loaded: false,
   apiAvailable: false,
+  apiErrors: [],
 }
 
 export function DataProvider({ children }) {
   const [data, setData] = useState(initialData)
 
   const fetchAll = useCallback(async () => {
+    setData(prev => ({ ...prev, loaded: false, apiErrors: [] }))
+
     const [
       projectsRes,
       skillsRes,
@@ -91,6 +104,23 @@ export function DataProvider({ children }) {
     const contact = value(contactRes)
     const settings = value(settingsRes)
     const chatbotConfig = value(chatbotRes)
+    const apiErrors = [
+      ['/api/public/projects', projectsRes],
+      ['/api/public/skills', skillsRes],
+      ['/api/public/experience', expRes],
+      ['/api/public/education', eduRes],
+      ['/api/public/documents', docsRes],
+      ['/api/public/certificates', certsRes],
+      ['/api/public/services', servicesRes],
+      ['/api/public/about', aboutRes],
+      ['/api/public/contact', contactRes],
+      ['/api/public/settings', settingsRes],
+      ['/api/public/chatbot-config', chatbotRes],
+    ].flatMap(([url, result]) => (
+      result.status === 'rejected'
+        ? [`${url}: ${result.reason?.message || 'Request failed.'}`]
+        : []
+    ))
 
     setData(prev => ({
       ...prev,
@@ -107,7 +137,8 @@ export function DataProvider({ children }) {
       settings: settings && Object.keys(settings).length ? settings : null,
       chatbotConfig: chatbotConfig || null,
       loaded: true,
-      apiAvailable: Boolean(projects || skills || experience || about),
+      apiAvailable: apiErrors.length === 0,
+      apiErrors,
     }))
   }, [])
 

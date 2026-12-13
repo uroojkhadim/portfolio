@@ -42,6 +42,34 @@ function translatePlaceholders(sql) {
 let pool = null
 let initPromise = null
 
+export class DatabaseConfigurationError extends Error {
+  constructor(message) {
+    super(message)
+    this.name = 'DatabaseConfigurationError'
+    this.status = 503
+    this.code = 'DATABASE_NOT_CONFIGURED'
+  }
+}
+
+export class DatabaseUnavailableError extends Error {
+  constructor(message, cause) {
+    super(message)
+    this.name = 'DatabaseUnavailableError'
+    this.status = 503
+    this.code = 'DATABASE_UNAVAILABLE'
+    this.cause = cause
+  }
+}
+
+function isTransientDatabaseError(error) {
+  const transientCodes = new Set([
+    '57P01', '57P02', '57P03', '58000', '08000', '08006', '08001',
+    'ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'ENETUNREACH',
+  ])
+  return transientCodes.has(error?.code)
+    || /timeout|connection terminated|not receive a response|too many connections/i.test(error?.message || '')
+}
+
 function getPool() {
   if (!pool) {
     const useSsl =
@@ -57,6 +85,9 @@ function getPool() {
       max: process.env.VERCEL ? 5 : 10,
       idleTimeoutMillis: 30000,
       connectionTimeoutMillis: 10000,
+      query_timeout: 10000,
+      statement_timeout: 10000,
+      idle_in_transaction_session_timeout: 10000,
     })
   }
   return pool
@@ -75,7 +106,7 @@ async function getSqliteDb() {
 export async function ensureInitialized() {
   if (!isPostgres) {
     if (process.env.VERCEL) {
-      throw new Error(
+      throw new DatabaseConfigurationError(
         'DATABASE_URL is not configured. Vercel serverless functions require a persistent PostgreSQL database (e.g., Neon or Supabase).'
       )
     }
@@ -89,17 +120,35 @@ export async function ensureInitialized() {
       await p.query(POSTGRES_SCHEMA_SQL)
     })().catch((err) => {
       initPromise = null
-      throw err
+      if (isTransientDatabaseError(err)) {
+        throw new DatabaseUnavailableError('The database is temporarily unavailable.', err)
+      }
+      throw new DatabaseUnavailableError('Database connection or configuration failed.', err)
     })
   }
   return initPromise
+}
+
+async function executePostgres(sql, params = []) {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      return await getPool().query(sql, params)
+    } catch (err) {
+      if (attempt === 0 && isTransientDatabaseError(err)) continue
+      if (isTransientDatabaseError(err)) {
+        throw new DatabaseUnavailableError('The database is temporarily unavailable.', err)
+      }
+      throw new DatabaseUnavailableError('Database connection or query failed.', err)
+    }
+  }
+  throw new DatabaseUnavailableError('The database is temporarily unavailable.')
 }
 
 export async function query(sql, params = []) {
   await ensureInitialized()
   if (isPostgres) {
     const pgSql = translatePlaceholders(sql)
-    return getPool().query(pgSql, params)
+    return executePostgres(pgSql, params)
   }
   const sdb = await getSqliteDb()
   const stmt = sdb.prepare(sql)
@@ -115,7 +164,7 @@ export async function get(sql, params = []) {
   await ensureInitialized()
   if (isPostgres) {
     const pgSql = translatePlaceholders(sql)
-    const res = await getPool().query(pgSql, params)
+    const res = await executePostgres(pgSql, params)
     return res.rows[0] || null
   }
   const sdb = await getSqliteDb()
@@ -126,7 +175,7 @@ export async function all(sql, params = []) {
   await ensureInitialized()
   if (isPostgres) {
     const pgSql = translatePlaceholders(sql)
-    const res = await getPool().query(pgSql, params)
+    const res = await executePostgres(pgSql, params)
     return res.rows
   }
   const sdb = await getSqliteDb()
@@ -142,7 +191,7 @@ export async function run(sql, params = []) {
     if (isInsert && !hasReturning) {
       pgSql = `${pgSql.replace(/;\s*$/, '')} RETURNING id`
     }
-    const res = await getPool().query(pgSql, params)
+    const res = await executePostgres(pgSql, params)
     return {
       changes: res.rowCount || 0,
       lastInsertRowid: res.rows?.[0]?.id ?? null,

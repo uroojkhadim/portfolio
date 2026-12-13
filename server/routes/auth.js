@@ -2,6 +2,7 @@
 import { Router } from 'express'
 import { requireAuth } from '../middleware/auth.js'
 import { authenticateAdmin } from '../services/authService.js'
+import { logApiError } from '../services/apiLogger.js'
 
 const router = Router()
 
@@ -11,15 +12,21 @@ router.post('/login', async (req, res) => {
     const { email, password } = req.body || {}
     const clientIp = req.ip || req.connection?.remoteAddress || '127.0.0.1'
 
-    const result = await authenticateAdmin({ email, password, clientIp })
+    const result = await authenticateAdmin({ email, password, clientIp, request: req })
     if (result.status !== 200) {
-      return res.status(result.status).json({ error: result.error })
+      return res.status(result.status).json({
+        error: result.error,
+        ...(result.correlationId ? { correlationId: result.correlationId } : {}),
+      })
     }
 
     res.json(result.data)
   } catch (err) {
-    console.error('[Auth] Login error:', err)
-    res.status(500).json({ error: 'Login failed. Please try again.' })
+    const correlationId = logApiError(req, {
+      category: 'AUTH_INTERNAL_ERROR',
+      message: 'Admin login failed due to an internal error.',
+    })
+    res.status(500).json({ error: 'Login failed. Please try again.', correlationId })
   }
 })
 

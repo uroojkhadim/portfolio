@@ -2,14 +2,17 @@ import bcrypt from 'bcryptjs'
 import db from '../db/client.js'
 import { isAuthConfigured, signToken } from '../middleware/auth.js'
 import { checkRateLimit, recordAttempt, clearLoginAttempts } from '../middleware/rateLimiter.js'
+import { logApiError } from './apiLogger.js'
 
 /**
- * Validates admin login credentials against SQLite database and/or configured environment variables.
+ * Validates admin login credentials against the configured database and/or environment variables.
  * Enforces rate limiting (max 5 attempts per 15 minutes per IP).
  */
-export async function authenticateAdmin({ email, password, clientIp = '127.0.0.1' }) {
+export async function authenticateAdmin({ email, password, clientIp = '127.0.0.1', request }) {
   if (!isAuthConfigured()) {
-    return { status: 503, error: 'Admin authentication is not configured.' }
+    const error = 'Admin authentication is not configured.'
+    const correlationId = logApiError(request, { category: 'AUTH_CONFIGURATION', message: error })
+    return { status: 503, error, correlationId }
   }
 
   if (!email || !password) {

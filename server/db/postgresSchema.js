@@ -268,4 +268,153 @@ export const POSTGRES_SCHEMA_SQL = `
   CREATE INDEX IF NOT EXISTS idx_chat_messages_conv ON chat_messages(conversation_id, created_at ASC);
   CREATE INDEX IF NOT EXISTS idx_notification_logs_ref ON notification_logs(event_type, reference_id);
   CREATE INDEX IF NOT EXISTS idx_activity_logs_created ON activity_logs(created_at DESC);
+
+  -- Compatibility migrations for the existing CMS route schema.
+  ALTER TABLE education ADD COLUMN IF NOT EXISTS field_of_study TEXT;
+  ALTER TABLE education ADD COLUMN IF NOT EXISTS campus TEXT;
+  ALTER TABLE education ADD COLUMN IF NOT EXISTS start_date TEXT;
+  ALTER TABLE education ADD COLUMN IF NOT EXISTS end_date TEXT;
+  ALTER TABLE education ADD COLUMN IF NOT EXISTS is_current INTEGER DEFAULT 0;
+  ALTER TABLE education ADD COLUMN IF NOT EXISTS cgpa TEXT;
+  ALTER TABLE education ADD COLUMN IF NOT EXISTS status_label TEXT;
+  ALTER TABLE education ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT NOW();
+  DO $$ BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='education' AND column_name='field')
+       AND NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='education' AND column_name='field_of_study') THEN
+      ALTER TABLE education RENAME COLUMN field TO field_of_study;
+    END IF;
+    IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='education' AND column_name='period')
+       AND NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='education' AND column_name='start_date') THEN
+      ALTER TABLE education RENAME COLUMN period TO start_date;
+    END IF;
+  END $$;
+
+  ALTER TABLE experience ADD COLUMN IF NOT EXISTS role TEXT;
+  ALTER TABLE experience ADD COLUMN IF NOT EXISTS start_date TEXT;
+  ALTER TABLE experience ADD COLUMN IF NOT EXISTS end_date TEXT;
+  ALTER TABLE experience ADD COLUMN IF NOT EXISTS is_current INTEGER DEFAULT 0;
+  ALTER TABLE experience ADD COLUMN IF NOT EXISTS responsibilities TEXT;
+  ALTER TABLE experience ADD COLUMN IF NOT EXISTS skills_list TEXT DEFAULT '[]';
+  ALTER TABLE experience ADD COLUMN IF NOT EXISTS certificate_url TEXT;
+  ALTER TABLE experience ADD COLUMN IF NOT EXISTS certificate_type TEXT DEFAULT 'pdf';
+  ALTER TABLE experience ADD COLUMN IF NOT EXISTS company_logo TEXT;
+  ALTER TABLE experience ADD COLUMN IF NOT EXISTS featured INTEGER DEFAULT 0;
+  ALTER TABLE experience ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT NOW();
+  DO $$ BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='experience' AND column_name='title')
+       AND NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='experience' AND column_name='role') THEN
+      ALTER TABLE experience RENAME COLUMN title TO role;
+    END IF;
+  END $$;
+
+  ALTER TABLE certificates ADD COLUMN IF NOT EXISTS description TEXT;
+  ALTER TABLE certificates ADD COLUMN IF NOT EXISTS image_url TEXT;
+  DO $$ BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='certificates' AND column_name='image')
+       AND NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='certificates' AND column_name='image_url') THEN
+      ALTER TABLE certificates RENAME COLUMN image TO image_url;
+    END IF;
+  END $$;
+
+  ALTER TABLE documents ADD COLUMN IF NOT EXISTS title TEXT;
+  ALTER TABLE documents ADD COLUMN IF NOT EXISTS description TEXT;
+  ALTER TABLE documents ADD COLUMN IF NOT EXISTS category TEXT DEFAULT 'cv';
+  ALTER TABLE documents ADD COLUMN IF NOT EXISTS version TEXT;
+  ALTER TABLE documents ADD COLUMN IF NOT EXISTS file_path TEXT;
+  ALTER TABLE documents ADD COLUMN IF NOT EXISTS filename TEXT;
+  ALTER TABLE documents ADD COLUMN IF NOT EXISTS display_order INTEGER DEFAULT 0;
+  ALTER TABLE documents ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
+  DO $$ BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='documents' AND column_name='doc_type')
+       AND NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='documents' AND column_name='category') THEN
+      ALTER TABLE documents RENAME COLUMN doc_type TO category;
+    END IF;
+    IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='documents' AND column_name='file_url')
+       AND NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='documents' AND column_name='file_path') THEN
+      ALTER TABLE documents RENAME COLUMN file_url TO file_path;
+    END IF;
+    IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='documents' AND column_name='file_name')
+       AND NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='documents' AND column_name='filename') THEN
+      ALTER TABLE documents RENAME COLUMN file_name TO filename;
+    END IF;
+  END $$;
+
+  ALTER TABLE services ADD COLUMN IF NOT EXISTS technologies TEXT DEFAULT '[]';
+  ALTER TABLE services ADD COLUMN IF NOT EXISTS availability TEXT DEFAULT 'Available';
+  DO $$ BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='services' AND column_name='features')
+       AND NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='services' AND column_name='technologies') THEN
+      ALTER TABLE services RENAME COLUMN features TO technologies;
+    END IF;
+  END $$;
+
+  ALTER TABLE chatbot_knowledge ADD COLUMN IF NOT EXISTS topic TEXT;
+  ALTER TABLE chatbot_knowledge ADD COLUMN IF NOT EXISTS question TEXT;
+  ALTER TABLE chatbot_knowledge ADD COLUMN IF NOT EXISTS display_order INTEGER DEFAULT 0;
+
+  CREATE TABLE IF NOT EXISTS contact_info (
+    id SERIAL PRIMARY KEY,
+    key TEXT UNIQUE NOT NULL,
+    label TEXT,
+    value TEXT,
+    href TEXT,
+    visible INTEGER DEFAULT 1,
+    display_order INTEGER DEFAULT 0,
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+  );
+
+  CREATE TABLE IF NOT EXISTS testimonials (
+    id SERIAL PRIMARY KEY,
+    client_name TEXT NOT NULL,
+    client_role TEXT,
+    client_company TEXT,
+    quote TEXT NOT NULL,
+    relation TEXT,
+    sentiment TEXT,
+    display_order INTEGER DEFAULT 0,
+    published INTEGER DEFAULT 1,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+  );
+
+  CREATE TABLE IF NOT EXISTS packages (
+    id SERIAL PRIMARY KEY,
+    service_id INTEGER,
+    service_title TEXT,
+    title TEXT NOT NULL,
+    description TEXT,
+    price NUMERIC,
+    price_period TEXT,
+    features TEXT,
+    call_to_action TEXT,
+    display_order INTEGER DEFAULT 0,
+    published INTEGER DEFAULT 1,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+  );
+
+  CREATE TABLE IF NOT EXISTS services_categories (
+    id SERIAL PRIMARY KEY,
+    title TEXT NOT NULL,
+    description TEXT,
+    icon_name TEXT,
+    technologies TEXT DEFAULT '[]',
+    display_order INTEGER DEFAULT 0,
+    published INTEGER DEFAULT 1,
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+  );
+
+  CREATE TABLE IF NOT EXISTS chatbot_routes (
+    id SERIAL PRIMARY KEY,
+    route TEXT UNIQUE NOT NULL,
+    enabled INTEGER DEFAULT 1,
+    greeting TEXT,
+    suggested_questions TEXT,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+  );
+
+  CREATE TABLE IF NOT EXISTS freelancer_settings (
+    id SERIAL PRIMARY KEY,
+    key TEXT UNIQUE NOT NULL,
+    value TEXT,
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+  );
 `;

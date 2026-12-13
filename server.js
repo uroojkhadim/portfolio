@@ -10,8 +10,11 @@ import fs from 'fs'
 import { fileURLToPath } from 'url'
 import cors from 'cors'
 
-// Initialize DB (creates tables + seeds data on first run)
-import './server/db.js'
+// Initialize DB (PostgreSQL in production, SQLite fallback locally)
+import { ensureInitialized, isPostgres } from './server/db/client.js'
+ensureInitialized().catch((err) => {
+  console.error('[DB] Initialization error:', err.message)
+})
 
 import contactHandler from './api/contact.js'
 import chatHandler from './api/chat.js'
@@ -20,7 +23,7 @@ import authRoutes from './server/routes/auth.js'
 import adminRoutes from './server/routes/admin.js'
 import chatAdminRoutes from './server/routes/chatAdmin.js'
 import { requireAuth } from './server/middleware/auth.js'
-import { isPostgres } from './server/db/client.js'
+import { logApiError } from './server/services/apiLogger.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -59,12 +62,17 @@ app.get('/api/chat', chatHandler)
 app.post('/api/chat', chatHandler)
 
 // Health/diagnostic endpoint (no secrets)
-app.get('/api/health', (req, res) => {
-  res.json({
-    status: 'ok',
-    database: isPostgres ? 'postgresql' : 'sqlite',
-    time: new Date().toISOString(),
-  })
+app.get('/api/health', async (req, res, next) => {
+  try {
+    await ensureInitialized()
+    res.json({
+      status: 'ok',
+      database: isPostgres ? 'postgresql' : 'sqlite',
+      time: new Date().toISOString(),
+    })
+  } catch (err) {
+    next(err)
+  }
 })
 
 // CMS API routes
@@ -77,6 +85,24 @@ app.use('/api/admin', adminRoutes)
 // This must stay after the routers above, otherwise it swallows them.
 app.use('/api', (req, res) => {
   res.status(404).json({ error: `API route not found: ${req.method} ${req.originalUrl}` })
+})
+
+// Structured API error handler (never leaks secrets or stack traces)
+app.use('/api', (err, req, res, _next) => {
+  const correlationId = logApiError(req, {
+    category: err.code || err.name || 'INTERNAL_ERROR',
+    message: err.message || 'API request failed.',
+  })
+  res.setHeader('X-Request-ID', correlationId)
+  const status = err.status || err.statusCode || 500
+  res.status(status).json({
+    error: status === 503
+      ? 'Service temporarily unavailable. Please try again.'
+      : status >= 500
+        ? 'Internal server error.'
+        : (err.message || 'Request failed.'),
+    correlationId,
+  })
 })
 
 // ─── Static: Built frontend ───────────────────────────────────────────────────

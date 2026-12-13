@@ -1,8 +1,7 @@
-import { useState, useEffect } from 'react'
-import { AnimatePresence } from 'framer-motion'
+import { useEffect } from 'react'
 import { ThemeProvider } from './context/ThemeContext'
 import { NavigationProvider, useNavigation } from './context/NavigationContext'
-import { DataProvider } from './context/DataContext'
+import { DataProvider, usePortfolioData } from './context/DataContext'
 import Navbar from './components/layout/Navbar'
 import Footer from './components/layout/Footer'
 import LoadingScreen from './components/ui/LoadingScreen'
@@ -74,31 +73,54 @@ function PortfolioContent() {
   )
 }
 
+function PortfolioApp() {
+  const { loaded, apiErrors, reload } = usePortfolioData()
+
+  if (!loaded) return <LoadingScreen />
+
+  if (apiErrors.length > 0) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-surface-light px-4 text-slate-900 dark:bg-surface-dark dark:text-slate-100">
+        <main className="glass-card w-full max-w-2xl p-6 sm:p-8" role="alert">
+          <h1 className="font-display text-xl font-bold">Portfolio content is temporarily unavailable</h1>
+          <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
+            Required API requests failed. No fallback content was displayed. Please retry in a moment.
+          </p>
+          <ul className="mt-4 space-y-1 text-xs text-slate-500 dark:text-slate-400">
+            {apiErrors.map(error => <li key={error}>{error}</li>)}
+          </ul>
+          <button
+            type="button"
+            onClick={reload}
+            className="mt-6 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-indigo-700"
+          >
+            Retry
+          </button>
+        </main>
+      </div>
+    )
+  }
+
+  return (
+    <NavigationProvider>
+      <div className="flex min-h-screen flex-col bg-surface-light text-slate-900 transition-colors duration-300 dark:bg-surface-dark dark:text-slate-100">
+        <Navbar />
+        <div className="flex-1">
+          <PortfolioContent />
+        </div>
+        <Footer />
+        <Chatbot />
+      </div>
+    </NavigationProvider>
+  )
+}
+
 function App() {
-  const [loading, setLoading] = useState(true)
-
-  useEffect(() => {
-    const timer = setTimeout(() => setLoading(false), 600)
-    return () => clearTimeout(timer)
-  }, [])
-
   return (
     <ThemeProvider>
       <DataProvider>
         <SiteMeta />
-        <NavigationProvider>
-          <AnimatePresence>
-            {loading && <LoadingScreen />}
-          </AnimatePresence>
-          <div className="flex min-h-screen flex-col bg-surface-light text-slate-900 transition-colors duration-300 dark:bg-surface-dark dark:text-slate-100">
-            <Navbar />
-            <div className="flex-1">
-              <PortfolioContent />
-            </div>
-            <Footer />
-            <Chatbot />
-          </div>
-        </NavigationProvider>
+        <PortfolioApp />
       </DataProvider>
     </ThemeProvider>
   )

@@ -1,6 +1,6 @@
 # Urooj Khadim — Developer Portfolio & CMS
 
-A responsive developer portfolio plus a full admin CMS. The public site reads every section from SQLite through the API, and the admin panel edits the same data — no rebuild or code change is needed to publish content updates.
+A responsive developer portfolio plus a full admin CMS. The public site reads every section from the configured database through the API, and the admin panel edits the same data — no rebuild or code change is needed to publish content updates.
 
 Built with **React 18**, **Vite 6**, **Tailwind CSS**, **Express 5**, and **better-sqlite3**.
 
@@ -13,7 +13,7 @@ Built with **React 18**, **Vite 6**, **Tailwind CSS**, **Express 5**, and **bett
 - Contact form with server-side validation, honeypot/duplicate protection, and rate limiting.
 - Floating chatbot grounded in the live CMS data (skills, services, projects, experience, education, contact details, custom knowledge entries).
 - Accessible contact links: `mailto:` email, `https://wa.me/923136576128`, LinkedIn, and GitHub. External links open with `rel="noopener noreferrer"`.
-- Content is loaded from `/api/public/*`; the bundled data files are only an offline fallback.
+- Content is loaded from `/api/public/*`; failed API requests show an error and retry option instead of substituting fallback content.
 
 ### Admin CMS (`/admin`)
 - **Overview** — content counts, unread messages, quick actions.
@@ -30,8 +30,8 @@ Built with **React 18**, **Vite 6**, **Tailwind CSS**, **Express 5**, and **bett
 ## Tech stack
 
 - **Frontend:** React 18, Vite 6, Tailwind CSS 3, Framer Motion, Lucide icons
-- **Backend:** Express 5 (`server.js` locally, a Vercel catch-all function in `api/[...route].js`)
-- **Database:** SQLite via `better-sqlite3` at `server/data/portfolio.db`
+- **Backend:** Express 5 (`server.js` locally, Vercel API functions forwarding requests to the shared Express app)
+- **Database:** SQLite via `better-sqlite3` locally; PostgreSQL via `pg` on Vercel
 - **Uploads:** local `uploads/` folder (served at `/uploads`)
 - **Auth:** bcrypt password hashing + JWT bearer tokens; all `/api/admin/*` routes are protected
 - **Optional integrations:** SMTP email, WhatsApp (Meta Cloud API / Twilio / CallMeBot), Google Gemini
@@ -84,9 +84,10 @@ signing-key fallbacks.
 
 ## Data and storage
 
-The SQLite database is the single source of truth for the portfolio:
+The active database is the single source of truth for the portfolio:
 
-- **Database:** `server/data/portfolio.db` (git-ignored; created and seeded on first run)
+- **Local database:** `server/data/portfolio.db` (git-ignored; created and seeded on first run)
+- **Vercel database:** persistent PostgreSQL configured with `DATABASE_URL`; Vercel does not use a temporary SQLite database.
 - **Uploads:** `uploads/` (git-ignored; created automatically)
 - New contact messages are written to the database **before** a success response is returned.
 - Notification delivery is recorded separately. If SMTP or WhatsApp is not configured, the message is still saved and the API reports the notification as `not_configured` instead of claiming it was sent.
@@ -140,18 +141,25 @@ This is the only setup where the inbox, CMS edits, and uploads are fully durable
 
 ### Vercel
 
-`vercel.json` rewrites the public and admin SPAs, and `api/[...route].js` forwards `/api/public/*` and `/api/admin/*` to the Express app. `api/contact.js` and `api/chat.js` remain dedicated functions.
+`vercel.json` rewrites the public and admin SPAs. API function entry points
+forward requests to the shared Express app; `/api/public/*` uses
+`api/public/[...route].js`, and `/api/admin/*` uses
+`api/admin/[...route].js`. Contact and chatbot APIs remain dedicated functions.
+API paths are excluded from the SPA fallback so failures remain API responses.
 
-> **Important persistence limitation:** Vercel's filesystem is read-only except `/tmp`, and `/tmp` is per-instance and ephemeral. On Vercel the database is copied to `/tmp/portfolio-data` and uploads go to `/tmp/portfolio-uploads`. Contact messages, CMS edits, and uploaded files can disappear on a cold start and are not shared between instances. The local `server/data/portfolio.db` is git-ignored, so your local content is not shipped either — the deployed instance starts from the seed data.
->
-> Vercel also serves `/uploads/*` as static deployment files, not from a function's `/tmp` directory, so files uploaded at runtime are not reliably viewable. Function request/response size limits also restrict large uploads. Use Vercel only for a read-only/seed-content preview; for a working CMS, deploy to a host with persistent storage or migrate the database and uploads to hosted database/object storage.
+Configure these Vercel environment variables before deploying:
 
-The admin API routes are served through `api/admin/[...route].js`; login and
-session verification remain explicit functions. Configure `JWT_SECRET`
-(minimum 32 characters), `ADMIN_EMAIL`, and `ADMIN_PASSWORD_HASH` in the
-deployment environment. `ADMIN_DEFAULT_PASSWORD` is supported for local
-database seeding only. `vercel.json` excludes `/api/*` from the portfolio SPA
-fallback so API failures remain API responses rather than `index.html`.
+- `DATABASE_URL`: pooled connection string for a persistent PostgreSQL database.
+- `JWT_SECRET`: unique secret with at least 32 characters.
+- `ADMIN_EMAIL` and `ADMIN_PASSWORD_HASH`: admin account credentials (bcrypt hash).
+- `BLOB_READ_WRITE_TOKEN` or Cloudinary credentials for persistent uploads.
+- SMTP or Resend credentials if email notifications are required.
+
+Do not use SQLite under `/tmp` for production data: Vercel function storage is
+ephemeral and not shared between instances. The local SQLite database is not
+automatically copied into PostgreSQL; migrate portfolio content before
+switching the production database. Keep the Vercel function region near the
+PostgreSQL region to reduce connection latency.
 
 ---
 
@@ -173,7 +181,8 @@ fallback so API failures remain API responses rather than `index.html`.
 ```
 portfolio/
 ├── api/
-│   ├── [...route].js        # Vercel catch-all for Express CMS routes
+│   ├── [...route].js        # Vercel function for single-segment API routes
+│   ├── public/[...route].js # Public content API routes
 │   ├── chat.js              # Chatbot endpoint
 │   └── contact.js           # Contact endpoint
 ├── server/
