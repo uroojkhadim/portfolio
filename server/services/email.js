@@ -1,148 +1,295 @@
 import nodemailer from 'nodemailer'
+import db from '../db/client.js'
 
-/**
- * Creates an SMTP transporter if environment variables are provided.
- * Returns null if SMTP is not configured.
- */
+function isResendConfigured() {
+  return Boolean(process.env.RESEND_API_KEY)
+}
+
+function isSmtpConfigured() {
+  return Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS)
+}
+
+export function isEmailConfigured() {
+  return isResendConfigured() || isSmtpConfigured()
+}
+
 function getTransporter() {
-  const host = process.env.SMTP_HOST
+  if (!isSmtpConfigured()) return null
   const port = parseInt(process.env.SMTP_PORT || '587', 10)
-  const user = process.env.SMTP_USER
-  const pass = process.env.SMTP_PASS
-
-  if (!host || !user || !pass) {
-    return null
-  }
-
   return nodemailer.createTransport({
-    host,
+    host: process.env.SMTP_HOST,
     port,
     secure: process.env.SMTP_SECURE === 'true' || port === 465,
     auth: {
-      user,
-      pass,
+      user: process.env.SMTP_USER,
+      pass: process.env.SMTP_PASS,
     },
   })
 }
 
-/**
- * Check if SMTP email service is configured
- */
-export function isEmailConfigured() {
-  return Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS)
-}
-
-/** Details for the admin dashboard (never exposes credentials). */
 export function getEmailServiceInfo() {
-  const configured = isEmailConfigured()
+  const resend = isResendConfigured()
+  const smtp = isSmtpConfigured()
+  const configured = resend || smtp
   return {
     configured,
-    provider: configured ? 'smtp' : null,
-    host: configured ? process.env.SMTP_HOST : null,
-    from: configured ? (process.env.SMTP_FROM || process.env.SMTP_USER) : null,
-    notifyTo: configured ? (process.env.NOTIFY_EMAIL || process.env.ADMIN_EMAIL || process.env.SMTP_USER) : null,
-    reason: configured ? null : 'Set SMTP_HOST, SMTP_USER and SMTP_PASS to enable email notifications.',
+    provider: resend ? 'resend' : smtp ? 'smtp' : null,
+    host: smtp ? process.env.SMTP_HOST : null,
+    from: configured
+      ? (process.env.EMAIL_FROM || process.env.SMTP_FROM || process.env.SMTP_USER || 'Portfolio <onboarding@resend.dev>')
+      : null,
+    notifyTo: process.env.NOTIFY_EMAIL || process.env.ADMIN_EMAIL || process.env.SMTP_USER || null,
+    reason: configured
+      ? null
+      : 'Set RESEND_API_KEY or SMTP_HOST/SMTP_USER/SMTP_PASS to enable email notifications.',
   }
 }
 
-/**
- * Send an email notification to admin when a new contact form message is received.
- * Never throws; returns an explicit delivery result.
- */
-export async function sendNewMessageNotification(messageRecord) {
+async function getNotificationSettings() {
   try {
-    const transporter = getTransporter()
-    if (!transporter) {
-      console.warn('[Email Service] SMTP is not configured — notification skipped.')
-      return { sent: false, reason: 'not_configured' }
+    const rows = await db.all(
+      "SELECT key, value FROM site_settings WHERE key IN ('notify_email', 'notify_on_contact', 'notify_on_chat_start', 'notify_on_chat_message')"
+    )
+    const map = {}
+    for (const r of rows) map[r.key] = r.value
+    return {
+      notifyEmail: map.notify_email || process.env.NOTIFY_EMAIL || process.env.ADMIN_EMAIL || process.env.SMTP_USER || '',
+      notifyOnContact: map.notify_on_contact !== '0',
+      notifyOnChatStart: map.notify_on_chat_start !== '0',
+      notifyOnChatMessage: map.notify_on_chat_message === '1', // default false to avoid spam on every message
     }
-
-    const recipient = process.env.NOTIFY_EMAIL || process.env.ADMIN_EMAIL || process.env.SMTP_USER
-    const fromAddress = process.env.SMTP_FROM || process.env.SMTP_USER
-
-    if (!recipient || !fromAddress) {
-      return { sent: false, reason: 'not_configured' }
+  } catch {
+    return {
+      notifyEmail: process.env.NOTIFY_EMAIL || process.env.ADMIN_EMAIL || process.env.SMTP_USER || '',
+      notifyOnContact: true,
+      notifyOnChatStart: true,
+      notifyOnChatMessage: false,
     }
-
-    const subject = `[Portfolio Contact] New message from ${messageRecord.name}: ${messageRecord.subject}`
-    const text = `You have received a new contact message on your portfolio:\n\n` +
-      `Sender: ${messageRecord.name} (${messageRecord.email})\n` +
-      `Subject: ${messageRecord.subject}\n` +
-      `Date: ${new Date(messageRecord.createdAt || Date.now()).toLocaleString()}\n` +
-      `IP: ${messageRecord.clientIp || 'Unknown'}\n\n` +
-      `Message:\n${messageRecord.message}\n\n` +
-      `---\nView and respond in the Admin Dashboard: /admin#messages`
-
-    const html = `
-      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px;">
-        <h2 style="color: #4f46e5; margin-top: 0;">New Contact Form Message</h2>
-        <div style="background-color: #f8fafc; padding: 15px; border-radius: 6px; margin: 15px 0;">
-          <p style="margin: 4px 0;"><strong>From:</strong> ${escapeHtml(messageRecord.name)} (&lt;<a href="mailto:${escapeHtml(messageRecord.email)}">${escapeHtml(messageRecord.email)}</a>&gt;)</p>
-          <p style="margin: 4px 0;"><strong>Subject:</strong> ${escapeHtml(messageRecord.subject)}</p>
-          <p style="margin: 4px 0;"><strong>Date:</strong> ${new Date(messageRecord.createdAt || Date.now()).toLocaleString()}</p>
-        </div>
-        <div style="margin: 20px 0; padding: 15px; border-left: 4px solid #6366f1; background-color: #f1f5f9; white-space: pre-wrap;">${escapeHtml(messageRecord.message)}</div>
-        <p style="margin-top: 25px; font-size: 13px; color: #64748b;">
-          Submitted via your portfolio website.
-        </p>
-      </div>
-    `
-
-    const info = await transporter.sendMail({
-      from: `"Portfolio Contact Form" <${fromAddress}>`,
-      to: recipient,
-      replyTo: `"${messageRecord.name}" <${messageRecord.email}>`,
-      subject,
-      text,
-      html,
-    })
-
-    console.log(`[Email Service] Notification sent for message ${messageRecord.id} (messageId: ${info.messageId})`)
-    return { sent: true, messageId: info.messageId }
-  } catch (err) {
-    console.error('[Email Service] Failed to send notification email:', err.message)
-    return { sent: false, reason: 'send_failed', error: err.message }
   }
 }
 
-/**
- * Send an email reply from admin to a contact sender.
- * Throws if sending fails so caller can accurately report success/failure.
- */
-export async function sendReplyEmail({ to, subject, replyBody }) {
+async function hasAlreadyNotified(eventType, referenceId) {
+  try {
+    const existing = await db.get(
+      "SELECT id FROM notification_logs WHERE event_type = ? AND reference_id = ? AND status = 'sent'",
+      [eventType, String(referenceId)]
+    )
+    return Boolean(existing)
+  } catch {
+    return false
+  }
+}
+
+async function logNotification({ eventType, referenceId, recipient, status, attempts = 1, errorMessage = null }) {
+  try {
+    await db.run(
+      'INSERT INTO notification_logs (event_type, reference_id, recipient, channel, status, attempts, error_message) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [eventType, String(referenceId), recipient || '', 'email', status, attempts, errorMessage]
+    )
+  } catch (err) {
+    console.warn('[Email Service] Could not write notification_logs:', err.message)
+  }
+}
+
+async function sendViaProvider({ to, subject, html, text, replyTo }) {
+  const from =
+    process.env.EMAIL_FROM ||
+    process.env.SMTP_FROM ||
+    process.env.SMTP_USER ||
+    'Portfolio <onboarding@resend.dev>'
+
+  if (isResendConfigured()) {
+    const payload = { from, to: Array.isArray(to) ? to : [to], subject, html, text }
+    if (replyTo) payload.reply_to = replyTo
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    })
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '')
+      throw new Error(`Resend HTTP ${res.status}: ${errText.slice(0, 200)}`)
+    }
+    return await res.json()
+  }
+
   const transporter = getTransporter()
   if (!transporter) {
-    throw new Error('SMTP email service is not configured on the server. Add SMTP_HOST, SMTP_USER and SMTP_PASS to your environment.')
+    throw new Error('No email provider configured')
   }
-
-  const fromAddress = process.env.SMTP_FROM || process.env.SMTP_USER
-
-  const info = await transporter.sendMail({
-    from: `"Urooj Khadim" <${fromAddress}>`,
-    to,
-    subject: subject.startsWith('Re:') ? subject : `Re: ${subject}`,
-    text: replyBody,
-    html: `
-      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
-        <div style="white-space: pre-wrap; font-size: 15px; line-height: 1.6; color: #1e293b;">${escapeHtml(replyBody)}</div>
-        <hr style="border: 0; border-top: 1px solid #e2e8f0; margin: 30px 0 15px 0;" />
-        <p style="font-size: 13px; color: #64748b; margin: 0;">
-          Urooj Khadim &middot; Software Engineering Student &amp; Developer<br />
-          <a href="mailto:${fromAddress}" style="color: #6366f1;">${fromAddress}</a>
-        </p>
-      </div>
-    `,
-  })
-
-  return { success: true, messageId: info.messageId }
+  return await transporter.sendMail({ from, to, subject, html, text, replyTo })
 }
 
-function escapeHtml(text) {
-  if (!text) return ''
-  return String(text)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#039;')
+async function sendWithRetry({ eventType, referenceId, to, subject, html, text, replyTo }) {
+  if (!isEmailConfigured()) {
+    await logNotification({ eventType, referenceId, recipient: to, status: 'skipped', errorMessage: 'not_configured' })
+    return { sent: false, reason: 'not_configured' }
+  }
+  if (!to) {
+    await logNotification({ eventType, referenceId, recipient: '', status: 'skipped', errorMessage: 'no_recipient' })
+    return { sent: false, reason: 'no_recipient' }
+  }
+  if (await hasAlreadyNotified(eventType, referenceId)) {
+    return { sent: true, deduplicated: true }
+  }
+
+  const maxAttempts = 2
+  let lastError = null
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      await sendViaProvider({ to, subject, html, text, replyTo })
+      await logNotification({ eventType, referenceId, recipient: to, status: 'sent', attempts: attempt })
+      return { sent: true, attempts: attempt }
+    } catch (err) {
+      lastError = err
+      console.warn(`[Email Service] Attempt ${attempt}/${maxAttempts} failed for ${eventType}:`, err.message)
+      if (attempt < maxAttempts) {
+        await new Promise((r) => setTimeout(r, 800))
+      }
+    }
+  }
+
+  await logNotification({
+    eventType,
+    referenceId,
+    recipient: to,
+    status: 'failed',
+    attempts: maxAttempts,
+    errorMessage: lastError?.message || 'Unknown error',
+  })
+  return { sent: false, reason: 'send_failed', error: lastError?.message }
+}
+
+function getAdminUrl(sectionPath) {
+  const base = (process.env.SITE_URL || process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'http://localhost:3000').replace(/\/$/, '')
+  return `${base}${sectionPath}`
+}
+
+export async function sendNewMessageNotification(messageRecord) {
+  const settings = await getNotificationSettings()
+  if (!settings.notifyOnContact) {
+    return { sent: false, reason: 'disabled_in_settings' }
+  }
+  const refId = messageRecord.message_uid || messageRecord.id
+  const adminLink = getAdminUrl('/admin/messages')
+  const subject = `[Portfolio Contact] ${messageRecord.subject} — from ${messageRecord.name}`
+  const text = [
+    `New contact message received on your portfolio:`,
+    `Name: ${messageRecord.name}`,
+    `Email: ${messageRecord.email}`,
+    `Subject: ${messageRecord.subject}`,
+    `Date: ${messageRecord.created_at || new Date().toISOString()}`,
+    ``,
+    messageRecord.message,
+    ``,
+    `View in Admin Panel: ${adminLink}`,
+  ].join('\n')
+
+  const html = `
+    <div style="font-family:sans-serif;max-width:600px;margin:0 auto;padding:20px;border:1px solid #e5e7eb;border-radius:8px;">
+      <h2 style="margin-top:0;color:#111827;">New Contact Form Submission</h2>
+      <p><strong>From:</strong> ${messageRecord.name} (${messageRecord.email})</p>
+      <p><strong>Subject:</strong> ${messageRecord.subject}</p>
+      <p><strong>Date:</strong> ${messageRecord.created_at || new Date().toISOString()}</p>
+      <div style="background:#f9fafb;padding:14px;border-radius:6px;white-space:pre-wrap;margin:16px 0;">${messageRecord.message}</div>
+      <a href="${adminLink}" style="display:inline-block;background:#2563eb;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none;">View in Admin Panel</a>
+    </div>
+  `
+
+  return sendWithRetry({
+    eventType: 'contact_message',
+    referenceId: refId,
+    to: settings.notifyEmail,
+    subject,
+    html,
+    text,
+    replyTo: messageRecord.email,
+  })
+}
+
+export async function sendNewChatConversationNotification(conversation, firstMessage) {
+  const settings = await getNotificationSettings()
+  if (!settings.notifyOnChatStart) {
+    return { sent: false, reason: 'disabled_in_settings' }
+  }
+  const adminLink = getAdminUrl('/admin/chat-conversations')
+  const visitorLabel = conversation.visitor_name || conversation.visitor_id
+  const subject = `[Portfolio Chatbot] New conversation from ${visitorLabel}`
+  const text = [
+    `A visitor started a new chatbot conversation:`,
+    `Visitor: ${visitorLabel}`,
+    conversation.visitor_email ? `Email: ${conversation.visitor_email}` : null,
+    `Date: ${conversation.started_at || new Date().toISOString()}`,
+    `Message: ${firstMessage}`,
+    ``,
+    `View in Admin Panel: ${adminLink}`,
+  ]
+    .filter(Boolean)
+    .join('\n')
+
+  const html = `
+    <div style="font-family:sans-serif;max-width:600px;margin:0 auto;padding:20px;border:1px solid #e5e7eb;border-radius:8px;">
+      <h2 style="margin-top:0;color:#111827;">New Chatbot Conversation</h2>
+      <p><strong>Visitor:</strong> ${visitorLabel}</p>
+      ${conversation.visitor_email ? `<p><strong>Email:</strong> ${conversation.visitor_email}</p>` : ''}
+      <p><strong>Started:</strong> ${conversation.started_at || new Date().toISOString()}</p>
+      <div style="background:#f9fafb;padding:14px;border-radius:6px;white-space:pre-wrap;margin:16px 0;">${firstMessage}</div>
+      <a href="${adminLink}" style="display:inline-block;background:#2563eb;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none;">Open Chat Conversations</a>
+    </div>
+  `
+
+  return sendWithRetry({
+    eventType: 'chat_new_conversation',
+    referenceId: conversation.conversation_uid,
+    to: settings.notifyEmail,
+    subject,
+    html,
+    text,
+  })
+}
+
+export async function sendNewChatMessageNotification(conversation, messageRecord) {
+  const settings = await getNotificationSettings()
+  if (!settings.notifyOnChatMessage) {
+    return { sent: false, reason: 'disabled_in_settings' }
+  }
+  const adminLink = getAdminUrl('/admin/chat-conversations')
+  const visitorLabel = conversation.visitor_name || conversation.visitor_id
+  const subject = `[Portfolio Chatbot] New message from ${visitorLabel}`
+  const text = [
+    `New visitor message in existing conversation:`,
+    `Visitor: ${visitorLabel}`,
+    `Message: ${messageRecord.content}`,
+    ``,
+    `View in Admin Panel: ${adminLink}`,
+  ].join('\n')
+
+  return sendWithRetry({
+    eventType: 'chat_new_message',
+    referenceId: `${conversation.conversation_uid}:${messageRecord.id}`,
+    to: settings.notifyEmail,
+    subject,
+    html: `<p><strong>Visitor:</strong> ${visitorLabel}</p><p>${messageRecord.content}</p><p><a href="${adminLink}">View in Admin Panel</a></p>`,
+    text,
+  })
+}
+
+export async function sendReplyEmail({ to, subject, body, inReplyToName }) {
+  if (!isEmailConfigured()) {
+    return { sent: false, reason: 'not_configured' }
+  }
+  try {
+    await sendViaProvider({
+      to,
+      subject: subject.startsWith('Re:') ? subject : `Re: ${subject}`,
+      text: body,
+      html: `<div style="font-family:sans-serif;white-space:pre-wrap;">${body}</div>`,
+    })
+    return { sent: true }
+  } catch (err) {
+    return { sent: false, reason: 'send_failed', error: err.message }
+  }
 }

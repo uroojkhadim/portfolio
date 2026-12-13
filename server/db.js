@@ -254,6 +254,81 @@ db.exec(`
     replied_at TEXT,
     archived_at TEXT
   );
+
+  CREATE TABLE IF NOT EXISTS project_media (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    url TEXT NOT NULL,
+    caption TEXT,
+    media_type TEXT DEFAULT 'image',
+    storage_provider TEXT DEFAULT 'local',
+    storage_key TEXT,
+    display_order INTEGER DEFAULT 0,
+    created_at TEXT DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS social_links (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    platform TEXT NOT NULL,
+    label TEXT,
+    url TEXT NOT NULL,
+    icon_name TEXT,
+    display_order INTEGER DEFAULT 0,
+    published INTEGER DEFAULT 1
+  );
+
+  CREATE TABLE IF NOT EXISTS chat_conversations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    conversation_uid TEXT UNIQUE NOT NULL,
+    visitor_id TEXT NOT NULL,
+    visitor_name TEXT,
+    visitor_email TEXT,
+    status TEXT DEFAULT 'active',
+    unread_count INTEGER DEFAULT 0,
+    message_count INTEGER DEFAULT 0,
+    last_message_preview TEXT,
+    started_at TEXT DEFAULT (datetime('now')),
+    last_activity_at TEXT DEFAULT (datetime('now')),
+    created_at TEXT DEFAULT (datetime('now')),
+    updated_at TEXT DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS chat_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    conversation_id INTEGER NOT NULL REFERENCES chat_conversations(id) ON DELETE CASCADE,
+    sender_type TEXT NOT NULL,
+    content TEXT NOT NULL,
+    provider TEXT,
+    is_read INTEGER DEFAULT 0,
+    created_at TEXT DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS notification_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_type TEXT NOT NULL,
+    reference_id TEXT NOT NULL,
+    recipient TEXT NOT NULL,
+    channel TEXT DEFAULT 'email',
+    status TEXT NOT NULL,
+    attempts INTEGER DEFAULT 1,
+    error_message TEXT,
+    created_at TEXT DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS rate_limits (
+    key TEXT PRIMARY KEY,
+    count INTEGER DEFAULT 1,
+    reset_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS activity_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    action TEXT NOT NULL,
+    entity_type TEXT,
+    entity_id TEXT,
+    summary TEXT NOT NULL,
+    created_at TEXT DEFAULT (datetime('now'))
+  );
 `)
 
 // ─── Lightweight migrations for existing databases ────────────────────────────

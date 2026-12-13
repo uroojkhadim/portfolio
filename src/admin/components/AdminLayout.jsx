@@ -21,6 +21,7 @@ const NAV_ITEMS = [
   { id: 'contact', label: 'Contact & Social Links', icon: Phone },
   { id: 'messages', label: 'Messages / Inbox', icon: Inbox, badgeKey: 'unreadMessages' },
   { id: 'chatbot', label: 'Chatbot Knowledge', icon: Bot },
+  { id: 'chat-conversations', label: 'Chat Conversations', icon: MessageSquare },
   { id: 'documents', label: 'Resume / CV Files', icon: FileText },
   { id: 'settings', label: 'Website Settings', icon: Settings },
 ]

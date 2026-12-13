@@ -18,6 +18,9 @@ import chatHandler from './api/chat.js'
 import publicRoutes from './server/routes/public.js'
 import authRoutes from './server/routes/auth.js'
 import adminRoutes from './server/routes/admin.js'
+import chatAdminRoutes from './server/routes/chatAdmin.js'
+import { requireAuth } from './server/middleware/auth.js'
+import { isPostgres } from './server/db/client.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -52,13 +55,14 @@ app.use('/uploads', express.static(UPLOADS_DIR, { maxAge: '1d' }))
 
 // Existing APIs (contact form + chatbot)
 app.post('/api/contact', contactHandler)
+app.get('/api/chat', chatHandler)
 app.post('/api/chat', chatHandler)
 
 // Health/diagnostic endpoint (no secrets)
 app.get('/api/health', (req, res) => {
   res.json({
     status: 'ok',
-    database: 'sqlite',
+    database: isPostgres ? 'postgresql' : 'sqlite',
     time: new Date().toISOString(),
   })
 })
@@ -66,6 +70,7 @@ app.get('/api/health', (req, res) => {
 // CMS API routes
 app.use('/api/public', publicRoutes)
 app.use('/api/admin', authRoutes)
+app.use('/api/admin/chat-conversations', requireAuth, chatAdminRoutes)
 app.use('/api/admin', adminRoutes)
 
 // Unmatched API routes must return JSON, never the SPA HTML.

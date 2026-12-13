@@ -4,7 +4,7 @@
  * Builds the chatbot's knowledge base directly from the CMS database on every
  * request, so any edit made in the admin panel is reflected immediately.
  */
-import db from '../db.js'
+import db from '../db/client.js'
 function parseJson(value, fallback = []) {
   try {
     const parsed = JSON.parse(value)
@@ -37,63 +37,63 @@ function periodLabel(item) {
   if (start && (end || item.is_current)) return `${start} – ${item.is_current ? 'Present' : end}`
   return start || end || 'Dates not listed'
 }
-export function loadPortfolioKnowledge() {
-  const chatRouteOverrides = db
-    .prepare('SELECT route, suggested_questions, greeting FROM chatbot_routes WHERE enabled = 1 ORDER BY id ASC')
-    .all()
-  const about = db.prepare('SELECT * FROM about_content LIMIT 1').get() || {}
-  const contactRows = db.prepare(
-    'SELECT key, label, value, href FROM contact_info WHERE visible = 1 ORDER BY display_order ASC'
-  ).all()
+export async function loadPortfolioKnowledge() {
+  const chatRouteOverrides = await db
+    .all('SELECT route, suggested_questions, greeting FROM chatbot_routes WHERE enabled = 1 ORDER BY id ASC')
+    .catch(() => [])
+  const about = (await db.get('SELECT * FROM about_content LIMIT 1')) || {}
+  const contactRows = await db
+    .all('SELECT key, label, value, href FROM contact_info WHERE visible = 1 ORDER BY display_order ASC')
+    .catch(() => [])
   const contact = {}
   contactRows.forEach((row) => { contact[row.key] = row })
-  const categories = db.prepare(
+  const categories = await db.all(
     'SELECT * FROM skill_categories WHERE published = 1 ORDER BY display_order ASC'
-  ).all()
-  const skillRows = db.prepare(
+  )
+  const skillRows = await db.all(
     'SELECT * FROM skills WHERE published = 1 ORDER BY display_order ASC'
-  ).all()
+  )
   const skillGroups = categories.map((category) => ({
     title: category.title,
     description: category.description,
     skills: skillRows.filter((skill) => skill.category_id === category.id).map((skill) => skill.name),
   })).filter((group) => group.skills.length > 0)
-  const projects = db.prepare(
+  const projects = (await db.all(
     'SELECT * FROM projects WHERE published = 1 ORDER BY category ASC, display_order ASC'
-  ).all().map((project) => ({
+  )).map((project) => ({
     ...project,
     technologies: parseJson(project.technologies),
   }))
-  const experience = db.prepare(
+  const experience = (await db.all(
     'SELECT * FROM experience WHERE published = 1 ORDER BY display_order ASC'
-  ).all().map((item) => ({
+  )).map((item) => ({
     ...item,
     skills: parseJson(item.skills_list),
     responsibilities: splitLines(item.responsibilities),
     period: periodLabel(item),
   }))
-  const education = db.prepare(
+  const education = (await db.all(
     'SELECT * FROM education WHERE published = 1 ORDER BY display_order ASC'
-  ).all().map((item) => ({ ...item, period: periodLabel(item) }))
-  const certificates = db.prepare(
+  )).map((item) => ({ ...item, period: periodLabel(item) }))
+  const certificates = await db.all(
     'SELECT * FROM certificates WHERE published = 1 ORDER BY display_order ASC'
-  ).all()
-  const services = db.prepare(
+  )
+  const services = (await db.all(
     'SELECT * FROM services WHERE published = 1 ORDER BY display_order ASC'
-  ).all().map((service) => ({
+  )).map((service) => ({
     ...service,
     technologies: parseJson(service.technologies),
   }))
-  const documents = db.prepare(
+  const documents = await db.all(
     'SELECT * FROM documents WHERE published = 1 ORDER BY display_order ASC'
-  ).all()
+  )
   const settings = {}
-  db.prepare('SELECT key, value FROM site_settings').all().forEach((row) => {
+  ;(await db.all('SELECT key, value FROM site_settings')).forEach((row) => {
     settings[row.key] = row.value
   })
-  const customKnowledge = db.prepare(
+  const customKnowledge = (await db.all(
     'SELECT * FROM chatbot_knowledge WHERE published = 1 ORDER BY display_order ASC'
-  ).all().map((entry) => ({
+  )).map((entry) => ({
     ...entry,
     keywords: parseJson(entry.keywords),
   }))

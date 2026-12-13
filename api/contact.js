@@ -56,7 +56,7 @@ export default async function handler(req, res) {
     const forwarded = req.headers['x-forwarded-for'] || req.headers['x-real-ip']
     const clientIp = String(forwarded || req.socket?.remoteAddress || '127.0.0.1').split(',')[0].trim()
 
-    const spamCheck = validateSubmissionSpam(clientIp, email, message)
+    const spamCheck = await validateSubmissionSpam(clientIp, email, message)
     if (!spamCheck.allowed) {
       return res.status(429).json({ error: spamCheck.reason })
     }

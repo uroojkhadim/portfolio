@@ -137,12 +137,17 @@ export default function Chatbot() {
     setIsLoading(true)
 
     try {
-      // Call backend /api/chat endpoint
+      // Call backend /api/chat endpoint with persistent visitor & conversation IDs
+      const storedVisitorId = localStorage.getItem('portfolio_chat_visitor_id') || ''
+      const storedConversationId = localStorage.getItem('portfolio_chat_conversation_id') || ''
+
       const response = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           message: query,
+          visitorId: storedVisitorId || undefined,
+          conversationId: storedConversationId || undefined,
           history: messages.slice(-6).map((m) => ({
             role: m.sender === 'user' ? 'user' : 'model',
             content: m.text,
@@ -161,6 +166,8 @@ export default function Chatbot() {
       } catch {
         data = {}
       }
+      if (data.visitorId) localStorage.setItem('portfolio_chat_visitor_id', data.visitorId)
+      if (data.conversationId) localStorage.setItem('portfolio_chat_conversation_id', data.conversationId)
       const botReply = data.reply || getKnowledgeBaseAnswer(query, messages, portfolio)
 
       setMessages((prev) => [

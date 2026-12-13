@@ -15,6 +15,7 @@ import Messages from './pages/Messages'
 import Personal from './pages/Personal'
 import Services from './pages/Services'
 import ChatbotKnowledge from './pages/ChatbotKnowledge'
+import ChatConversations from './pages/ChatConversations'
 import AdminLayout from './components/AdminLayout'
 import LoadingSpinner from './components/LoadingSpinner'
 
@@ -51,6 +52,7 @@ function AdminRouter() {
       case 'personal': return <Personal />
       case 'services': return <Services />
       case 'chatbot': return <ChatbotKnowledge />
+      case 'chat-conversations': return <ChatConversations />
       case 'messages': return <Messages />
       case 'projects': return <Projects />
       case 'skills': return <Skills />
